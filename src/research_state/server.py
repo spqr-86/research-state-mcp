@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from datetime import date
 
 import structlog
@@ -316,6 +317,9 @@ def research_state_stats() -> dict:
 
 def run() -> None:
     """stdio entry point."""
+    # stdout is exclusively the MCP JSON-RPC channel. Console log lines may be
+    # tolerated by some clients, but break strict clients and worker adapters.
+    structlog.configure(logger_factory=structlog.PrintLoggerFactory(file=sys.stderr))
     log.info(
         "server.start",
         state_db=str(config.state_db_path()),

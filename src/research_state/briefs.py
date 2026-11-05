@@ -540,8 +540,18 @@ def save(
             fragment = issued.get(conn, fragment_id)
             sources[fragment_id] = fragment["url"] if fragment else ""
 
-    path = _unique_path(Path(brief_dir), today, topic)
-    path.write_text(render(topic, summary, claims, gaps, sources), encoding="utf-8")
+    body = render(topic, summary, claims, gaps, sources)
+    while True:
+        path = _unique_path(Path(brief_dir), today, topic)
+        try:
+            # Filename selection and creation are different operations. Another
+            # MCP process may choose the same candidate; reserve with O_EXCL
+            # rather than replacing its brief before the SQLite transaction.
+            with path.open("x", encoding="utf-8") as output:
+                output.write(body)
+            break
+        except FileExistsError:
+            continue
 
     brief_id = hashlib.sha256(str(path).encode()).hexdigest()[:16]
     claim_blob = "\n".join(claim["text"] for claim in claims)
