@@ -1,3 +1,7 @@
+import sqlite3
+from pathlib import Path
+from typing import IO
+
 import pytest
 
 from research_state import briefs, db, issued
@@ -207,6 +211,31 @@ def test_saving_the_same_topic_twice_does_not_overwrite(conn, tmp_path):
             today="2026-07-26",
         )
     assert len(list((tmp_path / "briefs").iterdir())) == 2
+
+
+def test_save_skips_a_dangling_symlink(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = tmp_path / "2026-07-26-t.md"
+    target = tmp_path / "missing.md"
+    link.symlink_to(target)
+    opened_paths: set[Path] = set()
+    original_open = Path.open
+
+    def open_once(path: Path, mode: str = "r", **kwargs: str) -> IO[str]:
+        if mode == "x":
+            assert path not in opened_paths, f"Retried occupied path {path}"
+            opened_paths.add(path)
+        return original_open(path, mode, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_once)
+    result = briefs.save(conn, "j", "T", "summary", [], [], tmp_path, "2026-07-26")
+
+    path = tmp_path / "2026-07-26-t-2.md"
+    assert result["path"] == str(path)
+    assert path.read_text() == "# T\n\nsummary\n"
+    assert link.readlink() == target
+    assert not target.exists()
 
 
 def test_a_russian_topic_still_produces_a_usable_filename(conn, tmp_path):

@@ -23,6 +23,7 @@ import re
 import sqlite3
 import time
 from datetime import date, timedelta
+from itertools import count
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -428,16 +429,21 @@ def _slug(topic: str) -> str:
     return slug[:60] or "brief"
 
 
-def _unique_path(brief_dir: Path, today: str, topic: str) -> Path:
-    """Never overwrite an existing brief — a second run is a second document."""
+def _write_brief(brief_dir: Path, today: str, topic: str, body: str) -> Path:
+    """Reserve the first free filename and write the brief there."""
     brief_dir.mkdir(parents=True, exist_ok=True)
     base = f"{today}-{_slug(topic)}"
-    path = brief_dir / f"{base}.md"
-    counter = 2
-    while path.exists():
-        path = brief_dir / f"{base}-{counter}.md"
-        counter += 1
-    return path
+    for number in count(1):
+        suffix = "" if number == 1 else f"-{number}"
+        path = brief_dir / f"{base}{suffix}.md"
+        try:
+            # Exclusive creation also treats a dangling symlink as occupied.
+            output = path.open("x", encoding="utf-8")
+        except FileExistsError:
+            continue
+        with output:
+            output.write(body)
+        return path
 
 
 def _claim_notes(claim: dict) -> list[str]:
@@ -541,17 +547,7 @@ def save(
             sources[fragment_id] = fragment["url"] if fragment else ""
 
     body = render(topic, summary, claims, gaps, sources)
-    while True:
-        path = _unique_path(Path(brief_dir), today, topic)
-        try:
-            # Filename selection and creation are different operations. Another
-            # MCP process may choose the same candidate; reserve with O_EXCL
-            # rather than replacing its brief before the SQLite transaction.
-            with path.open("x", encoding="utf-8") as output:
-                output.write(body)
-            break
-        except FileExistsError:
-            continue
+    path = _write_brief(Path(brief_dir), today, topic, body)
 
     brief_id = hashlib.sha256(str(path).encode()).hexdigest()[:16]
     claim_blob = "\n".join(claim["text"] for claim in claims)

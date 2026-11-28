@@ -8,6 +8,7 @@ subquestion, reopen the DB and check the plan survived.
 import asyncio
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 from fastmcp import Client
@@ -124,6 +125,58 @@ def test_full_stage_one_path(wired):
             status = await _call(client, "research_status", {"job_id": job_id})
             assert status["subquestions"][0]["status"] == "closed"
             assert status["subquestions"][1]["status"] == "open"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.smoke
+def test_fragment_window_ids_keep_citations_tied_to_issued_text(
+    wired: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RESEARCH_BRIEF_DIR", str(tmp_path / "briefs"))
+
+    async def scenario() -> None:
+        async with Client(server.mcp) as client:
+            args = {"url": "https://example.com/rrf", "query": "Reciprocal", "k": 1}
+            narrow_result = await _call(client, "fragments_for", {**args, "neighbours": 0})
+            wide_result = await _call(client, "fragments_for", {**args, "neighbours": 1})
+            narrow = narrow_result["fragments"][0]
+            wide = wide_result["fragments"][0]
+            quote = "RRF merges several ranked lists into a single list"
+            assert narrow["text"] == "Reciprocal Rank Fusion"
+            assert wide["char_start"] == narrow["char_start"]
+            assert quote in wide["text"]
+
+            job = await _call(client, "research_start", {"topic": "how does RRF work"})
+            claim = {
+                "text": quote,
+                "kind": "fact",
+                "quote": quote,
+                "binding": "timeless",
+                "source_class": "secondary",
+            }
+            refused = await _call(
+                client,
+                "research_finish",
+                {
+                    "job_id": job["job_id"],
+                    "summary": quote,
+                    "claims": [{**claim, "fragment_id": narrow["fragment_id"]}],
+                },
+            )
+            assert refused["problems"][0]["reason"] == "quote_not_found"
+
+            saved = await _call(
+                client,
+                "research_finish",
+                {
+                    "job_id": job["job_id"],
+                    "summary": quote,
+                    "claims": [{**claim, "fragment_id": wide["fragment_id"]}],
+                },
+            )
+            assert "path" in saved, saved
+            assert narrow["fragment_id"] != wide["fragment_id"]
 
     asyncio.run(scenario())
 

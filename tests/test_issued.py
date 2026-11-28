@@ -1,3 +1,6 @@
+import hashlib
+import sqlite3
+
 import pytest
 
 from research_state import db, issued
@@ -72,3 +75,52 @@ def test_record_keeps_the_original_fragment_fields(conn):
     result = issued.record(conn, url="https://e.com/a", fetched_at=1753500000, fragment=FRAG)
     assert result["text"] == FRAG["text"]
     assert result["score"] == FRAG["score"]
+
+
+def test_collision_refuses_to_reuse_another_windows_id(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, fetched_at = "https://e.com/a", 1753500000
+    first = issued.record(conn, url, fetched_at, FRAG)
+    fragment_id = first["fragment_id"]
+    monkeypatch.setattr(issued, "make_id", lambda *args: fragment_id)
+
+    with pytest.raises(issued.FragmentIdCollision, match="fragment ID collision"):
+        issued.record(conn, url, fetched_at, {**FRAG, "text": "The constant k defaults to 42."})
+
+    assert issued.record(conn, url, fetched_at, FRAG)["fragment_id"] == fragment_id
+    assert issued.get(conn, fragment_id)["exact"] == FRAG["text"]
+
+
+def test_reissuing_keeps_legacy_id_readable(conn: sqlite3.Connection) -> None:
+    url, fetched_at = "https://e.com/a", 1753500000
+    start, end = FRAG["char_start"], FRAG["char_end"]
+    legacy_id = hashlib.sha256(f"{url}\x00{start}\x00{fetched_at}".encode()).hexdigest()[:16]
+    conn.execute(
+        "INSERT INTO issued_fragments"
+        " (fragment_id, url, exact, char_start, char_end, fetched_at, issued_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (legacy_id, url, FRAG["text"], start, end, fetched_at, fetched_at),
+    )
+    conn.commit()
+    legacy = issued.get(conn, legacy_id)
+
+    reissued = issued.record(conn, url, fetched_at, FRAG)
+
+    assert legacy is not None
+    assert legacy["exact"] == FRAG["text"]
+    assert reissued["fragment_id"] != legacy_id
+    assert issued.get(conn, legacy_id) == legacy
+
+
+def test_changed_exact_gets_a_new_id_at_the_same_url_span_and_fetch_time(
+    conn: sqlite3.Connection,
+) -> None:
+    url, fetched_at = "https://e.com/a", 1753500000
+    new_exact = "The constant k defaults to 42."
+    first = issued.record(conn, url, fetched_at, FRAG)
+    second = issued.record(conn, url, fetched_at, {**FRAG, "text": new_exact})
+
+    assert first["fragment_id"] != second["fragment_id"]
+    assert issued.get(conn, first["fragment_id"])["exact"] == FRAG["text"]
+    assert issued.get(conn, second["fragment_id"])["exact"] == new_exact
