@@ -8,7 +8,7 @@ Most research agents spend context on raw pages and then rely on the model to re
 
 **No LLM. No embeddings. No API key.** The MCP client reasons; this server owns state, fragment retrieval, provenance, citation checks, brief storage, and freshness metadata.
 
-**Current verification:** 272 tests passing locally, including two end-to-end smoke scenarios through the real FastMCP client/server protocol.
+**Current verification:** 295 tests passing locally, including two end-to-end smoke scenarios through the real FastMCP client/server protocol.
 
 ## Why this project exists
 
